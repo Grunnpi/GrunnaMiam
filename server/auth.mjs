@@ -99,10 +99,16 @@ const EVENT_LABELS = {
   update_started: "Mise à jour lancée",
   visit: "Consultation",
   shared_view: "Consultation d'une recette partagée",
+  recipe_created: "Recette créée",
+  recipe_updated: "Recette modifiée",
 };
 const FAILURE_EVENTS = new Set(["login_failed", "login_blocked"]);
 // Consultations (visiteurs anonymes ou membres connectés), distinctes des événements de sécurité
 const VISIT_EVENTS = new Set(["visit", "shared_view"]);
+// Créations, modifications et suppressions de recettes
+const RECIPE_EVENTS = new Set(["recipe_created", "recipe_updated", "recipes_deleted"]);
+const RECIPE_DEDUPE_MS = 2 * 60 * 1000; // plusieurs enregistrements de la même recette par le même compte : une seule ligne
+const recentRecipeChanges = new Map();
 const VISIT_DEDUPE_MS = 30 * 60 * 1000; // une consultation par appareil et par tranche de 30 minutes
 const recentVisits = new Map(); // clé -> horodatage de la dernière consultation enregistrée
 
@@ -299,7 +305,8 @@ export function createAuth({ dataDir }) {
       if (failures && !FAILURE_EVENTS.has(entry.event)) continue;
       const isVisit = VISIT_EVENTS.has(entry.event);
       if (kind === "visits" && !isVisit) continue;
-      if (kind === "security" && isVisit) continue;
+      if (kind === "recipes" && !RECIPE_EVENTS.has(entry.event)) continue;
+      if (kind === "security" && (isVisit || RECIPE_EVENTS.has(entry.event))) continue;
       // Une consultation sans compte est celle d'un visiteur anonyme
       const who = entry.user ?? (isVisit ? "visiteur anonyme" : "");
       if (userNeedle && !normalizeSearch(`${who} ${entry.target ?? ""}`).includes(userNeedle)) continue;
@@ -634,7 +641,7 @@ export function createAuth({ dataDir }) {
      * Enregistre une consultation du site (visiteur anonyme ou membre connecté), au plus une fois par appareil et par
      * tranche de 30 minutes pour ne pas noyer le journal. Ne lève jamais d'erreur.
      */
-    async trackVisit(req, { event = "visit", detail, key = "" } = {}) {
+    async trackVisit(req, { event = "visit", detail, key = "", recipeId } = {}) {
       try {
         const current = await authenticate(req);
         const username = current?.user.username ?? null;
@@ -645,10 +652,33 @@ export function createAuth({ dataDir }) {
         recentVisits.delete(id);
         recentVisits.set(id, now);
         while (recentVisits.size > 5000) recentVisits.delete(recentVisits.keys().next().value);
-        await audit(req, event, { user: username, ...(detail ? { detail } : {}) });
+        await audit(req, event, {
+          user: username,
+          ...(detail ? { detail } : {}),
+          ...(recipeId ? { recipeId } : {}),
+        });
       } catch (error) {
         console.error("[auth] consultation :", error.message);
       }
+    },
+
+    /**
+     * Journalise la création (change = "created") ou la modification ("updated") d'une recette, avec son identifiant
+     * (l'interface en fait un lien). Les enregistrements répétés de la même recette par le même compte sont regroupés.
+     */
+    async trackRecipeChange(req, actor, change, recipe) {
+      const key = `${change}|${actor.id}|${recipe.id}`;
+      const now = Date.now();
+      const last = recentRecipeChanges.get(key);
+      if (last && now - last < RECIPE_DEDUPE_MS) return;
+      recentRecipeChanges.delete(key);
+      recentRecipeChanges.set(key, now);
+      while (recentRecipeChanges.size > 2000) recentRecipeChanges.delete(recentRecipeChanges.keys().next().value);
+      await audit(req, change === "created" ? "recipe_created" : "recipe_updated", {
+        user: actor.username,
+        recipeId: recipe.id,
+        detail: recipe.title,
+      });
     },
 
     /** À appeler avant l'arrêt du serveur : écrit les sessions en attente. */

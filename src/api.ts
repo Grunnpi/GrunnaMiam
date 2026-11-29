@@ -207,6 +207,8 @@ export interface AuditEntry {
   device: string;
   /** Libellé français de l'événement, fourni par le serveur. */
   label?: string;
+  /** Recette concernée (création, modification, consultation d'un lien partagé) : sert à faire un lien vers elle. */
+  recipeId?: number | null;
 }
 
 export interface AuditFilters {
@@ -220,7 +222,7 @@ export interface AuditFilters {
   /** Échecs et blocages de connexion seulement. */
   failures?: boolean;
   /** "security" : connexions, comptes, actions sensibles ; "visits" : consultations (visiteurs anonymes et membres). */
-  kind?: "security" | "visits";
+  kind?: "security" | "recipes" | "visits";
   limit?: number;
 }
 

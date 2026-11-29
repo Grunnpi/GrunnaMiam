@@ -524,6 +524,8 @@ const EVENT_LABELS: Record<string, string> = {
   account_unlocked: "Compte déverrouillé",
   visit: "Consultation",
   shared_view: "Consultation d'une recette partagée",
+  recipe_created: "Recette créée",
+  recipe_updated: "Recette modifiée",
   session_revoked: "Appareil déconnecté",
   sessions_revoked: "Appareils déconnectés",
   recipes_deleted: "Recettes supprimées",
@@ -542,7 +544,7 @@ export function AuditLogPanel() {
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [total, setTotal] = useState(0);
-  const [kind, setKind] = useState<"" | "security" | "visits">("");
+  const [kind, setKind] = useState<"" | "security" | "recipes" | "visits">("");
   const [error, setError] = useState("");
 
   const hasFilters = Boolean(userFilter || query || fromDate || toDate || failuresOnly || kind);
@@ -642,12 +644,13 @@ export function AuditLogPanel() {
 
           <select
             value={kind}
-            onChange={(event) => setKind(event.target.value as "" | "security" | "visits")}
+            onChange={(event) => setKind(event.target.value as "" | "security" | "recipes" | "visits")}
             aria-label="Type d'événements"
             className={authInputCls}
           >
             <option value="">Tous les événements</option>
             <option value="security">Connexions, comptes et actions sensibles</option>
+            <option value="recipes">Recettes (création, modification, suppression)</option>
             <option value="visits">Consultations (visiteurs anonymes et membres)</option>
           </select>
 
@@ -705,7 +708,24 @@ export function AuditLogPanel() {
                 </p>
                 <p className="text-xs leading-relaxed text-[var(--muted-foreground)]">
                   {formatDateTime(entry.t)} · {entry.ip} · {entry.device}
-                  {entry.detail ? ` · ${entry.detail}` : ""}
+                  {entry.detail && entry.recipeId ? (
+                    <>
+                      {" · "}
+                      <a
+                        href={`${import.meta.env.BASE_URL}recette/${entry.recipeId}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Ouvrir la recette dans un nouvel onglet"
+                        className="font-medium text-[var(--primary)] underline hover:no-underline"
+                      >
+                        {entry.detail} ↗
+                      </a>
+                    </>
+                  ) : entry.detail ? (
+                    ` · ${entry.detail}`
+                  ) : (
+                    ""
+                  )}
                 </p>
               </li>
             ))}

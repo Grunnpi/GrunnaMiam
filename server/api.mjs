@@ -349,7 +349,7 @@ export function createApi({ dataDir, rootDir, updater }) {
           from: isoDate(params.get("from")),
           to: isoDate(params.get("to")),
           failures: params.get("failures") === "1",
-          kind: ["visits", "security"].includes(params.get("kind") ?? "") ? params.get("kind") : undefined,
+          kind: ["visits", "recipes", "security"].includes(params.get("kind") ?? "") ? params.get("kind") : undefined,
           limit: Math.min(500, Math.max(1, Number(params.get("limit")) || 200)),
         })
       );
@@ -412,19 +412,26 @@ export function createApi({ dataDir, rootDir, updater }) {
     }
 
     if ((match = pathname.match(/^\/api\/recipes\/(\d+)$/)) && method === "PUT") {
-      await auth.requireUser(req);
+      const actor = await auth.requireUser(req);
       const body = await readJson(req);
       validateRecipe(body);
       if (body.id !== Number(match[1])) throw new HttpError(400, "Identifiant incohérent.");
+      let change = "none"; // "created" | "updated" | "none" (enregistrement sans aucune différence)
       const stored = await withLock(async () => {
         const recipe = await normalizeRecipe(body);
         const current = await load();
         const index = current.recipes.findIndex((r) => r.id === recipe.id);
-        if (index >= 0) current.recipes[index] = recipe;
-        else current.recipes.push(recipe);
+        if (index >= 0) {
+          if (JSON.stringify(current.recipes[index]) !== JSON.stringify(recipe)) change = "updated";
+          current.recipes[index] = recipe;
+        } else {
+          current.recipes.push(recipe);
+          change = "created";
+        }
         await commit();
         return recipe;
       });
+      if (change !== "none") void auth.trackRecipeChange(req, actor, change, stored);
       return sendJson(res, 200, stored);
     }
 
@@ -435,14 +442,20 @@ export function createApi({ dataDir, rootDir, updater }) {
         throw new HttpError(400, "Liste d'identifiants invalide.");
       }
       const ids = new Set(body.ids);
-      const deleted = await withLock(async () => {
+      const { deleted, titles } = await withLock(async () => {
         const current = await load();
-        const before = current.recipes.length;
+        const removed = current.recipes.filter((r) => ids.has(r.id));
         current.recipes = current.recipes.filter((r) => !ids.has(r.id));
         await commit();
-        return before - current.recipes.length;
+        return { deleted: removed.length, titles: removed.map((r) => r.title) };
       });
-      void auth.audit(req, "recipes_deleted", { user: actor.username, detail: `${deleted} recette(s)` });
+      if (deleted > 0) {
+        const shown = titles.slice(0, 5).join(", ") + (titles.length > 5 ? `… (+${titles.length - 5})` : "");
+        void auth.audit(req, "recipes_deleted", {
+          user: actor.username,
+          detail: deleted === 1 ? titles[0] : `${deleted} recettes : ${shown}`,
+        });
+      }
       return sendJson(res, 200, { deleted });
     }
 
@@ -494,7 +507,7 @@ export function createApi({ dataDir, rootDir, updater }) {
 
   /** Enregistre dans le journal la consultation d'une recette par son lien partagé. */
   const trackSharedView = (req, recipe) =>
-    auth.trackVisit(req, { event: "shared_view", detail: recipe.title, key: String(recipe.id) });
+    auth.trackVisit(req, { event: "shared_view", detail: recipe.title, key: String(recipe.id), recipeId: recipe.id });
 
   return { handle, idle, getRecipe, trackSharedView };
 }
