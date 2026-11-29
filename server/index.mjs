@@ -127,6 +127,7 @@ function shareDescription(recipe) {
 async function serveSharedRecipe(req, res, id) {
   const recipe = await api.getRecipe(id);
   if (!recipe) return false;
+  void api.trackSharedView(req, recipe);
 
   let html;
   try {

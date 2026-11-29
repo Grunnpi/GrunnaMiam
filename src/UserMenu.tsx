@@ -149,7 +149,6 @@ function Account({ onLoggedOut }: { onLoggedOut: () => void }) {
       <PasswordForm />
       <SessionsPanel />
       {isAdmin && <UsersAdmin currentUserId={user.id} />}
-      {isAdmin && <AuditLog />}
     </>
   );
 }
@@ -523,6 +522,8 @@ const EVENT_LABELS: Record<string, string> = {
   user_deleted: "Compte supprimé",
   role_changed: "Type de compte modifié",
   account_unlocked: "Compte déverrouillé",
+  visit: "Consultation",
+  shared_view: "Consultation d'une recette partagée",
   session_revoked: "Appareil déconnecté",
   sessions_revoked: "Appareils déconnectés",
   recipes_deleted: "Recettes supprimées",
@@ -531,8 +532,9 @@ const EVENT_LABELS: Record<string, string> = {
 
 const FAILURE_EVENTS = new Set(["login_failed", "login_blocked"]);
 
-function AuditLog() {
-  const [open, setOpen] = useState(false);
+/** Contenu du journal d'audit (filtres et liste), affiché dans sa propre fenêtre depuis le menu Administration. */
+export function AuditLogPanel() {
+  const open = true;
   const [entries, setEntries] = useState<api.AuditEntry[] | null>(null);
   const [failuresOnly, setFailuresOnly] = useState(false);
   const [userFilter, setUserFilter] = useState("");
@@ -540,9 +542,10 @@ function AuditLog() {
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [total, setTotal] = useState(0);
+  const [kind, setKind] = useState<"" | "security" | "visits">("");
   const [error, setError] = useState("");
 
-  const hasFilters = Boolean(userFilter || query || fromDate || toDate || failuresOnly);
+  const hasFilters = Boolean(userFilter || query || fromDate || toDate || failuresOnly || kind);
 
   function resetFilters() {
     setUserFilter("");
@@ -550,6 +553,7 @@ function AuditLog() {
     setFromDate("");
     setToDate("");
     setFailuresOnly(false);
+    setKind("");
   }
 
   async function load() {
@@ -562,6 +566,7 @@ function AuditLog() {
         from: fromDate ? new Date(`${fromDate}T00:00:00`).toISOString() : undefined,
         to: toDate ? new Date(`${toDate}T23:59:59.999`).toISOString() : undefined,
         failures: failuresOnly,
+        kind: kind || undefined,
         limit: 200,
       });
       setEntries(result.entries);
@@ -577,7 +582,7 @@ function AuditLog() {
     const timer = window.setTimeout(() => void load(), entries === null ? 0 : 300);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, userFilter, query, fromDate, toDate, failuresOnly]);
+  }, [open, userFilter, query, fromDate, toDate, failuresOnly, kind]);
 
   const shown = entries ?? [];
   const userSuggestions = Array.from(
@@ -585,16 +590,7 @@ function AuditLog() {
   );
 
   return (
-    <section className="space-y-3 border-t border-[var(--border)] pt-5">
-      <button
-        type="button"
-        onClick={() => setOpen((value) => !value)}
-        aria-expanded={open}
-        className="flex w-full items-center justify-between gap-3 text-left"
-      >
-        <h3 className="font-display text-base">Journal de connexions</h3>
-        <span className={`text-xs text-[var(--muted-foreground)] transition-transform ${open ? "rotate-180" : ""}`}>▼</span>
-      </button>
+    <section className="space-y-3">
 
       {open && (
         <>
@@ -644,6 +640,17 @@ function AuditLog() {
             </div>
           </div>
 
+          <select
+            value={kind}
+            onChange={(event) => setKind(event.target.value as "" | "security" | "visits")}
+            aria-label="Type d'événements"
+            className={authInputCls}
+          >
+            <option value="">Tous les événements</option>
+            <option value="security">Connexions, comptes et actions sensibles</option>
+            <option value="visits">Consultations (visiteurs anonymes et membres)</option>
+          </select>
+
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="flex cursor-pointer items-center gap-2 text-xs">
               <input
@@ -678,7 +685,7 @@ function AuditLog() {
             </p>
           )}
 
-          <ul className="max-h-80 divide-y divide-[var(--border)] overflow-y-auto rounded-xl border border-[var(--border)]">
+          <ul className="max-h-[45vh] divide-y divide-[var(--border)] overflow-y-auto rounded-xl border border-[var(--border)]">
             {shown.map((entry, index) => (
               <li key={`${entry.t}-${index}`} className="px-4 py-2">
                 <p
@@ -688,7 +695,11 @@ function AuditLog() {
                 >
                   {entry.label ?? EVENT_LABELS[entry.event] ?? entry.event}
                   <span className="font-normal text-[var(--foreground)]">
-                    {entry.user ? ` · ${entry.user}` : ""}
+                    {entry.user
+                      ? ` · ${entry.user}`
+                      : entry.event === "visit" || entry.event === "shared_view"
+                        ? " · visiteur anonyme"
+                        : ""}
                     {entry.target ? ` → ${entry.target}` : ""}
                   </span>
                 </p>

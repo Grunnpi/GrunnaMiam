@@ -14,4 +14,6 @@ export function createApi(options: {
   idle(): Promise<void>
   /** Renvoie une recette (lecture seule) ou null si elle n'existe pas. */
   getRecipe(id: number): Promise<Record<string, any> | null>
+  /** Enregistre dans le journal la consultation d'une recette par son lien partagé. */
+  trackSharedView(req: IncomingMessage, recipe: Record<string, any>): Promise<void>
 }

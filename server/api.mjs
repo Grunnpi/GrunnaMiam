@@ -349,6 +349,7 @@ export function createApi({ dataDir, rootDir, updater }) {
           from: isoDate(params.get("from")),
           to: isoDate(params.get("to")),
           failures: params.get("failures") === "1",
+          kind: ["visits", "security"].includes(params.get("kind") ?? "") ? params.get("kind") : undefined,
           limit: Math.min(500, Math.max(1, Number(params.get("limit")) || 200)),
         })
       );
@@ -394,6 +395,7 @@ export function createApi({ dataDir, rootDir, updater }) {
     }
 
     if (pathname === "/api/data" && method === "GET") {
+      void auth.trackVisit(req); // consultation (anonyme ou connectée), enregistrée dans le journal
       const data = await withLock(async () => {
         const current = await load();
         return {
@@ -490,5 +492,9 @@ export function createApi({ dataDir, rootDir, updater }) {
     return withLock(async () => (await load()).recipes.find((recipe) => recipe.id === id) ?? null);
   }
 
-  return { handle, idle, getRecipe };
+  /** Enregistre dans le journal la consultation d'une recette par son lien partagé. */
+  const trackSharedView = (req, recipe) =>
+    auth.trackVisit(req, { event: "shared_view", detail: recipe.title, key: String(recipe.id) });
+
+  return { handle, idle, getRecipe, trackSharedView };
 }

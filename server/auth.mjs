@@ -42,7 +42,7 @@ for (const item of (process.env.TRUST_PROXY ?? "").split(",").map((value) => val
   else TRUSTED_PROXIES.add(item.replace(/^::ffff:/, ""));
 }
 
-const LOG_MAX_BYTES = 1024 * 1024; // au-delà : le journal est archivé en auth-log.jsonl.1
+const LOG_MAX_BYTES = 3 * 1024 * 1024; // au-delà : le journal est archivé en auth-log.jsonl.1
 
 const USERNAME_RE = /^[A-Za-z0-9._-]{3,32}$/;
 const MIN_PASSWORD_LENGTH = 12;
@@ -97,8 +97,14 @@ const EVENT_LABELS = {
   sessions_revoked: "Appareils déconnectés",
   recipes_deleted: "Recettes supprimées",
   update_started: "Mise à jour lancée",
+  visit: "Consultation",
+  shared_view: "Consultation d'une recette partagée",
 };
 const FAILURE_EVENTS = new Set(["login_failed", "login_blocked"]);
+// Consultations (visiteurs anonymes ou membres connectés), distinctes des événements de sécurité
+const VISIT_EVENTS = new Set(["visit", "shared_view"]);
+const VISIT_DEDUPE_MS = 30 * 60 * 1000; // une consultation par appareil et par tranche de 30 minutes
+const recentVisits = new Map(); // clé -> horodatage de la dernière consultation enregistrée
 
 // Minuscules, sans accents : « échec » trouve « Echec »
 const normalizeSearch = (value) =>
@@ -266,7 +272,7 @@ export function createAuth({ dataDir }) {
    * doivent se trouver dans l'événement, son libellé, le nom, l'IP, l'appareil ou le détail), failures (échecs seulement).
    * Renvoie { entries (au plus `limit`), total (nombre de correspondances) }.
    */
-  async function searchAuditLog({ user, from, to, q, failures = false, limit = 200 } = {}) {
+  async function searchAuditLog({ user, from, to, q, failures = false, kind, limit = 200 } = {}) {
     await logChain;
     const lines = [];
     for (const file of [`${logFile}.1`, logFile]) {
@@ -291,12 +297,17 @@ export function createAuth({ dataDir }) {
       if (from && entry.t < from) continue;
       if (to && entry.t > to) continue;
       if (failures && !FAILURE_EVENTS.has(entry.event)) continue;
-      if (userNeedle && !normalizeSearch(`${entry.user ?? ""} ${entry.target ?? ""}`).includes(userNeedle)) continue;
+      const isVisit = VISIT_EVENTS.has(entry.event);
+      if (kind === "visits" && !isVisit) continue;
+      if (kind === "security" && isVisit) continue;
+      // Une consultation sans compte est celle d'un visiteur anonyme
+      const who = entry.user ?? (isVisit ? "visiteur anonyme" : "");
+      if (userNeedle && !normalizeSearch(`${who} ${entry.target ?? ""}`).includes(userNeedle)) continue;
 
       const label = EVENT_LABELS[entry.event] ?? entry.event;
       if (words.length > 0) {
         const haystack = normalizeSearch(
-          [label, entry.event, entry.user, entry.target, entry.detail, entry.ip, entry.device].filter(Boolean).join(" ")
+          [label, entry.event, who, entry.target, entry.detail, entry.ip, entry.device].filter(Boolean).join(" ")
         );
         if (!words.every((word) => haystack.includes(word))) continue;
       }
@@ -618,6 +629,27 @@ export function createAuth({ dataDir }) {
     audit,
     readAuditLog,
     searchAuditLog,
+
+    /**
+     * Enregistre une consultation du site (visiteur anonyme ou membre connecté), au plus une fois par appareil et par
+     * tranche de 30 minutes pour ne pas noyer le journal. Ne lève jamais d'erreur.
+     */
+    async trackVisit(req, { event = "visit", detail, key = "" } = {}) {
+      try {
+        const current = await authenticate(req);
+        const username = current?.user.username ?? null;
+        const id = `${event}|${key}|${clientIp(req)}|${describeDevice(req.headers["user-agent"])}|${username ?? ""}`;
+        const now = Date.now();
+        const last = recentVisits.get(id);
+        if (last && now - last < VISIT_DEDUPE_MS) return;
+        recentVisits.delete(id);
+        recentVisits.set(id, now);
+        while (recentVisits.size > 5000) recentVisits.delete(recentVisits.keys().next().value);
+        await audit(req, event, { user: username, ...(detail ? { detail } : {}) });
+      } catch (error) {
+        console.error("[auth] consultation :", error.message);
+      }
+    },
 
     /** À appeler avant l'arrêt du serveur : écrit les sessions en attente. */
     flush,

@@ -5,7 +5,7 @@ import BookletView from "./BookletView";
 import TextImportView from "./TextImportView";
 import { copyText } from "./geminiPrompt";
 import UpdatePanel from "./UpdatePanel";
-import UserMenu from "./UserMenu";
+import UserMenu, { AuditLogPanel } from "./UserMenu";
 import VersionBadge, { VersionDetails } from "./VersionBadge";
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -2327,6 +2327,8 @@ function ManageMenu({
   const [menuOpen, setMenuOpen] = useState(false);
   const [dataOpen, setDataOpen] = useState(false);
   const [listsOpen, setListsOpen] = useState(false);
+  const [auditOpen, setAuditOpen] = useState(false);
+  const { isAdmin } = useAuth();
   const container = useRef<HTMLDivElement>(null);
 
   // Ferme le menu au clic/toucher en dehors, ou avec Échap
@@ -2410,6 +2412,42 @@ function ManageMenu({
           >
             <span aria-hidden>⚙️</span> Export, import, version…
           </button>
+
+          {isAdmin && (
+            <>
+              <div className="my-1.5 border-t border-[var(--border)]" />
+              <p className={groupCls}>Administration</p>
+              <button type="button" role="menuitem" onClick={run(() => setAuditOpen(true))} className={itemCls}>
+                <span aria-hidden>📜</span> Journal d'audit
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {auditOpen && isAdmin && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <button
+            type="button"
+            aria-label="Fermer"
+            onClick={() => setAuditOpen(false)}
+            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+          />
+          <div className="relative w-full sm:max-w-2xl max-h-[90vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-2xl">
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-[var(--border)] bg-[var(--card)] px-5 py-4">
+              <h2 className="font-display text-xl">Journal d'audit</h2>
+              <button
+                type="button"
+                onClick={() => setAuditOpen(false)}
+                className="text-sm text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+              >
+                Fermer
+              </button>
+            </div>
+            <div className="p-5">
+              <AuditLogPanel />
+            </div>
+          </div>
         </div>
       )}
 

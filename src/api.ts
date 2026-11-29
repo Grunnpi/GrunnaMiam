@@ -219,6 +219,8 @@ export interface AuditFilters {
   to?: string;
   /** Échecs et blocages de connexion seulement. */
   failures?: boolean;
+  /** "security" : connexions, comptes, actions sensibles ; "visits" : consultations (visiteurs anonymes et membres). */
+  kind?: "security" | "visits";
   limit?: number;
 }
 
@@ -235,6 +237,7 @@ export const fetchAuditLog = (filters: AuditFilters = {}) => {
   if (filters.from) params.set("from", filters.from);
   if (filters.to) params.set("to", filters.to);
   if (filters.failures) params.set("failures", "1");
+  if (filters.kind) params.set("kind", filters.kind);
   params.set("limit", String(filters.limit ?? 200));
   return request<AuditResult>(`/auth/log?${params}`, { cache: "no-store" }, false);
 };
